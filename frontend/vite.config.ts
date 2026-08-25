@@ -21,5 +21,8 @@ export default defineConfig({
   build: {
     outDir: '../backend/static',
     emptyOutDir: true
+  },
+  optimizeDeps: {
+    exclude: ['maplibre-gl']
   }
 })

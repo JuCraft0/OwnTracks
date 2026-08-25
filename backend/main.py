@@ -13,9 +13,6 @@ import pathlib
 static_path = pathlib.Path(__file__).parent / "static"
 static_path.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=static_path), name="static")
-assets_path = static_path / "assets"
-assets_path.mkdir(exist_ok=True)
-app.mount("/assets", StaticFiles(directory=assets_path), name="assets")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://owntracks_user:owntracks_password@localhost:5432/owntracks")
 

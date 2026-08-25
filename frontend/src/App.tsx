@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import { Map, MapControls, useMap } from "@/components/ui/map";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,31 @@ function HeatmapLayer({ points }: { points: number[][] }) {
 
     if (map.getSource(sourceId)) {
       (map.getSource(sourceId) as any).setData(geojsonData);
+      // Ensure the layer still exists (sometimes styles replace layers)
+      if (!map.getLayer(layerId)) {
+        map.addLayer({
+          id: layerId,
+          type: "heatmap",
+          source: sourceId,
+          paint: {
+            "heatmap-weight": 1,
+            "heatmap-intensity": 1,
+            "heatmap-color": [
+              "interpolate",
+              ["linear"],
+              ["heatmap-density"],
+              0, "rgba(33,102,172,0)",
+              0.2, "rgb(103,169,207)",
+              0.4, "rgb(209,229,240)",
+              0.6, "rgb(253,219,199)",
+              0.8, "rgb(239,138,98)",
+              1, "rgb(178,24,43)"
+            ],
+            "heatmap-radius": 25,
+            "heatmap-opacity": 0.8
+          } as any,
+        });
+      }
     } else {
       map.addSource(sourceId, {
         type: "geojson",
@@ -37,15 +62,31 @@ function HeatmapLayer({ points }: { points: number[][] }) {
         type: "heatmap",
         source: sourceId,
         paint: {
+          "heatmap-weight": 1,
+          "heatmap-intensity": 1,
+          "heatmap-color": [
+            "interpolate",
+            ["linear"],
+            ["heatmap-density"],
+            0, "rgba(33,102,172,0)",
+            0.2, "rgb(103,169,207)",
+            0.4, "rgb(209,229,240)",
+            0.6, "rgb(253,219,199)",
+            0.8, "rgb(239,138,98)",
+            1, "rgb(178,24,43)"
+          ],
           "heatmap-radius": 25,
+          "heatmap-opacity": 0.8
         } as any,
       });
     }
   }, [map, isLoaded, points]);
 
+  const hasFittedRef = useRef(false);
+
   useEffect(() => {
     // Fit bounds on first load
-    if (map && isLoaded && points.length > 0 && !map.getLayer("locations-heatmap-fitted")) {
+    if (map && isLoaded && points.length > 0 && !hasFittedRef.current) {
       const bounds = new maplibregl.LngLatBounds(
         [points[0][1], points[0][0]],
         [points[0][1], points[0][0]]
@@ -53,9 +94,11 @@ function HeatmapLayer({ points }: { points: number[][] }) {
       for (const p of points) {
         bounds.extend([p[1], p[0]]);
       }
-      map.fitBounds(bounds, { padding: 50 });
-      // Add a dummy layer just to mark that we've fitted once
-      map.addLayer({ id: "locations-heatmap-fitted", type: "background", paint: {"background-opacity": 0} });
+      
+      // Don't zoom in too far if all points are at the exact same location
+      map.fitBounds(bounds, { padding: 50, maxZoom: 16 });
+      
+      hasFittedRef.current = true;
     }
   }, [map, isLoaded, points]);
 

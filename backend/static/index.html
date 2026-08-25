@@ -1,14 +1,383 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
-    <script type="module" crossorigin src="/assets/index-BzbtGtdg.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CRuX-tgx.css">
-  </head>
-  <body>
-    <div id="root"></div>
-  </body>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OwnTracks – Live Map</title>
+
+  <!-- MapLibre GL JS via CDN -->
+  <link href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100dvh;
+      width: 100dvw;
+    }
+
+    #map {
+      position: absolute;
+      inset: 0;
+    }
+
+    /* ── Status-Badge oben rechts ── */
+    #status-badge {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      z-index: 10;
+      background: rgba(255,255,255,0.95);
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #111827;
+      box-shadow: 0 2px 8px rgba(0,0,0,.12);
+      max-width: 220px;
+    }
+
+    #status-badge strong { color: #2563eb; }
+
+    #device-list {
+      font-size: 11px;
+      color: #6b7280;
+      margin-top: 4px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ── Log-Button unten links ── */
+    #log-toggle {
+      position: absolute;
+      bottom: 24px;
+      left: 24px;
+      z-index: 10;
+      background: #111827;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 9px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,.25);
+      transition: background 0.15s;
+    }
+    #log-toggle:hover { background: #374151; }
+
+    /* ── Log-Panel ── */
+    #log-panel {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 300px;
+      background: rgba(255,255,255,0.97);
+      backdrop-filter: blur(4px);
+      z-index: 20;
+      display: none;
+      flex-direction: column;
+      border-top: 1px solid #e5e7eb;
+      box-shadow: 0 -8px 24px rgba(0,0,0,.10);
+    }
+    #log-panel.open { display: flex; }
+
+    #log-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      background: rgba(249,250,251,0.9);
+      border-bottom: 1px solid #e5e7eb;
+      flex-shrink: 0;
+    }
+
+    #log-close {
+      background: none;
+      border: none;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      color: #6b7280;
+      padding: 0 6px;
+    }
+    #log-close:hover { color: #111827; }
+
+    #log-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 16px;
+    }
+
+    .log-entry {
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid #f3f4f6;
+      font-size: 13px;
+      color: #374151;
+    }
+    .log-entry:last-child { border-bottom: none; margin-bottom: 0; }
+
+    .log-entry .log-time {
+      font-weight: 600;
+      color: #111827;
+    }
+    .log-entry .log-device {
+      font-weight: 400;
+      color: #9ca3af;
+      margin-left: 8px;
+    }
+    .log-entry .log-coords {
+      font-family: monospace;
+      font-size: 11px;
+      color: #6b7280;
+      margin-top: 3px;
+    }
+    .log-entry .log-batt {
+      display: inline-block;
+      background: #f3f4f6;
+      border-radius: 4px;
+      padding: 0 5px;
+      margin-left: 8px;
+      font-size: 11px;
+    }
+
+    #log-empty {
+      color: #9ca3af;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <!-- Status Badge -->
+  <div id="status-badge">
+    Aktive Geräte (24h): <strong id="device-count">–</strong>
+    <div id="device-list"></div>
+  </div>
+
+  <!-- Log Toggle Button -->
+  <button id="log-toggle" onclick="toggleLogs()">Logs anzeigen</button>
+
+  <!-- Log Panel -->
+  <div id="log-panel">
+    <div id="log-header">
+      <span>Standort-Verlauf (Letzte 100)</span>
+      <button id="log-close" onclick="toggleLogs()" title="Schließen">×</button>
+    </div>
+    <div id="log-body">
+      <div id="log-empty">Noch keine Logs vorhanden.</div>
+    </div>
+  </div>
+
+  <script>
+    // ── Map-Initialisierung ──────────────────────────────────────────────────
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+            tileSize: 256,
+            attribution: '&copy; OpenStreetMap Contributors',
+          }
+        },
+        layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+      },
+      center: [10.4515, 51.1657],
+      zoom: 6,
+    });
+
+    map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+    map.addControl(new maplibregl.GeolocateControl({
+      positionOptions: { enableHighAccuracy: true },
+      trackUserLocation: true,
+    }), 'bottom-right');
+    map.addControl(new maplibregl.FullscreenControl(), 'bottom-right');
+
+    // ── Heatmap-Layer ────────────────────────────────────────────────────────
+    const SOURCE_ID  = 'locations-source';
+    const LAYER_ID   = 'locations-heatmap';
+    let hasFitted    = false;
+
+    map.on('load', () => {
+      map.addSource(SOURCE_ID, {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] }
+      });
+
+      // Heatmap-Layer: zoom-abhängiger Radius + niedrigere Dichte-Schwelle
+      map.addLayer({
+        id: LAYER_ID,
+        type: 'heatmap',
+        source: SOURCE_ID,
+        paint: {
+          'heatmap-weight': 1,
+          'heatmap-intensity': [
+            'interpolate', ['linear'], ['zoom'],
+            0, 2,
+            9, 3,
+            15, 5
+          ],
+          'heatmap-color': [
+            'interpolate', ['linear'], ['heatmap-density'],
+            0,    'rgba(0,0,255,0)',
+            0.01, 'rgba(65,182,196,0.6)',
+            0.3,  'rgba(44,127,184,0.75)',
+            0.6,  'rgba(37,52,148,0.85)',
+            1,    'rgba(8,29,88,0.9)'
+          ],
+          'heatmap-radius': [
+            'interpolate', ['linear'], ['zoom'],
+            0, 3,
+            9, 6,
+            15, 10
+          ],
+          'heatmap-opacity': 0.75,
+        }
+      });
+
+      // Punkte-Layer als Fallback (wird bei hohem Zoom sichtbar)
+      map.addLayer({
+        id: 'locations-dots',
+        type: 'circle',
+        source: SOURCE_ID,
+        minzoom: 12,
+        paint: {
+          'circle-radius': 5,
+          'circle-color': 'rgb(178,24,43)',
+          'circle-stroke-width': 1,
+          'circle-stroke-color': '#fff',
+          'circle-opacity': [
+            'interpolate', ['linear'], ['zoom'],
+            12, 0,
+            14, 0.8
+          ]
+        }
+      });
+
+      // Initialer Datenladevorgang
+      loadData();
+    });
+
+    // ── Datenladevorgang ─────────────────────────────────────────────────────
+    async function loadData() {
+      try {
+        // Locations für Heatmap
+        const pRes = await fetch('/api/locations');
+        const pData = await pRes.json();
+        const points = pData.points || [];
+
+        const features = points.map(p => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [p[1], p[0]] },
+          properties: {}
+        }));
+
+        map.getSource(SOURCE_ID).setData({
+          type: 'FeatureCollection',
+          features
+        });
+
+        // Beim ersten Laden auf die Punkte zoomen
+        if (!hasFitted && features.length > 0) {
+          hasFitted = true;
+          const bounds = new maplibregl.LngLatBounds(
+            features[0].geometry.coordinates,
+            features[0].geometry.coordinates
+          );
+          for (const f of features) {
+            bounds.extend(f.geometry.coordinates);
+          }
+          map.fitBounds(bounds, { padding: 50, maxZoom: 16 });
+        }
+
+        // Clients
+        const cRes = await fetch('/api/clients');
+        const cData = await cRes.json();
+        document.getElementById('device-count').textContent = cData.count ?? 0;
+        const deviceList = document.getElementById('device-list');
+        if (cData.count > 0) {
+          const names = (cData.clients || []).map(c => c.device_id).join(', ');
+          deviceList.textContent = names;
+          deviceList.title = names;
+        } else {
+          deviceList.textContent = '';
+        }
+      } catch (e) {
+        console.error('Fehler beim Laden der Daten:', e);
+      }
+    }
+
+    // Alle 60 Sekunden neu laden
+    setInterval(loadData, 60_000);
+
+    // ── Log-Panel ────────────────────────────────────────────────────────────
+    let logsOpen = false;
+    let logInterval = null;
+
+    function toggleLogs() {
+      logsOpen = !logsOpen;
+      const panel = document.getElementById('log-panel');
+      const btn   = document.getElementById('log-toggle');
+      panel.classList.toggle('open', logsOpen);
+      btn.textContent = logsOpen ? 'Logs ausblenden' : 'Logs anzeigen';
+
+      if (logsOpen) {
+        loadLogs();
+        logInterval = setInterval(loadLogs, 60_000);
+      } else {
+        clearInterval(logInterval);
+        logInterval = null;
+      }
+    }
+
+    async function loadLogs() {
+      try {
+        const res  = await fetch('/api/log');
+        const data = await res.json();
+        const logs = data.logs || [];
+        const body = document.getElementById('log-body');
+
+        if (logs.length === 0) {
+          body.innerHTML = '<div id="log-empty">Noch keine Logs vorhanden.</div>';
+          return;
+        }
+
+        body.innerHTML = logs.map(l => {
+          const ts   = new Date(l.timestamp).toLocaleString('de-DE');
+          const batt = l.batt != null
+            ? `<span class="log-batt">🔋${l.batt}%</span>`
+            : '';
+          return `
+            <div class="log-entry">
+              <div>
+                <span class="log-time">${ts}</span>
+                <span class="log-device">${l.device_id}</span>
+              </div>
+              <div class="log-coords">
+                Lat: ${l.lat.toFixed(4)}, Lon: ${l.lon.toFixed(4)}${batt}
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch (e) {
+        console.error('Fehler beim Laden der Logs:', e);
+      }
+    }
+  </script>
+</body>
 </html>
