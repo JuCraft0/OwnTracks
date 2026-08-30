@@ -1,6 +1,6 @@
 import os
 from datetime import datetime
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -102,12 +102,63 @@ async def receive_location(request: Request):
     return {"status": "ok", "inserted": inserted}
 
 @app.get("/api/locations")
-async def get_locations():
-    # Returns latitude and longitude points for the heat map
+async def get_locations(
+    west: float | None = Query(default=None, ge=-180, le=180),
+    south: float | None = Query(default=None, ge=-90, le=90),
+    east: float | None = Query(default=None, ge=-180, le=180),
+    north: float | None = Query(default=None, ge=-90, le=90),
+    zoom: float = Query(default=6, ge=0, le=22),
+    overview: bool = False,
+):
+    """Return all locations as map-appropriate, weighted grid cells.
+
+    Sending every historical point eventually overwhelms the browser.  Each
+    response therefore represents every matching location by an aggregated
+    cell whose `weight` is the number of locations in that cell.  The grid
+    becomes finer as the user zooms in.
+    """
+    bounds = (west, south, east, north)
+    if not overview and any(value is None for value in bounds):
+        raise HTTPException(
+            status_code=400,
+            detail="west, south, east and north are required unless overview=true",
+        )
+    if not overview and (west >= east or south >= north):
+        raise HTTPException(status_code=400, detail="Invalid map bounds")
+
+    grid_size = (
+        0.25 if zoom <= 5 else
+        0.08 if zoom <= 7 else
+        0.02 if zoom <= 9 else
+        0.005 if zoom <= 11 else
+        0.001 if zoom <= 13 else
+        0.0002 if zoom <= 15 else
+        0.00005
+    )
+
+    if overview:
+        where_clause = ""
+        parameters = [grid_size]
+    else:
+        # The PostGIS bounding-box operator lets the existing GIST index
+        # narrow the query before the coordinates are grouped.
+        where_clause = "WHERE geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)"
+        parameters = [west, south, east, north, grid_size]
+
+    query = f'''
+        SELECT
+            FLOOR(lat / ${len(parameters)}) * ${len(parameters)} + ${len(parameters)} / 2 AS lat,
+            FLOOR(lon / ${len(parameters)}) * ${len(parameters)} + ${len(parameters)} / 2 AS lon,
+            COUNT(*)::integer AS weight
+        FROM locations
+        {where_clause}
+        GROUP BY 1, 2
+    '''
+
     async with app.state.pool.acquire() as connection:
-        rows = await connection.fetch('SELECT lat, lon FROM locations ORDER BY timestamp DESC LIMIT 50000')
-        points = [[row['lat'], row['lon']] for row in rows]
-    return {"points": points}
+        rows = await connection.fetch(query, *parameters)
+        points = [[row["lat"], row["lon"], row["weight"]] for row in rows]
+    return {"points": points, "aggregated": True, "grid_size": grid_size}
 
 @app.get("/api/clients")
 async def get_clients():
